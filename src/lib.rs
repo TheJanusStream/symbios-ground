@@ -51,6 +51,14 @@
 //! | [`HydraulicErosion`] | Droplet-based particle erosion (carves valleys, pools lakes, splays river deltas) |
 //! | [`ThermalErosion`] | Talus/slope-smoothing erosion (with optional underwater rules) |
 //!
+//! ## Shaping by hand
+//!
+//! | Type | Description |
+//! |------|-------------|
+//! | [`Shape`] / [`ShapeKind`] | A hill, ridge, hollow, level place, river, ramp, bay or crater: a few numbers |
+//! | [`ShapedLand`] | A generated land with shapes laid on it, redone only where one changes |
+//! | [`shape_land`] | The same, once |
+//!
 //! ## Streaming / LOD
 //!
 //! | Type | Description |
@@ -95,6 +103,7 @@ pub mod erosion;
 pub mod generator;
 pub mod generators;
 pub mod heightmap;
+pub mod shapes;
 pub mod splat;
 pub mod tile;
 
@@ -102,5 +111,6 @@ pub use erosion::{HydraulicErosion, ThermalErosion};
 pub use generator::TerrainGenerator;
 pub use generators::{DiamondSquare, FbmNoise, VoronoiTerracing};
 pub use heightmap::{HeightMap, Lake};
+pub use shapes::{CellRect, Shape, ShapeKind, ShapedLand, shape_land};
 pub use splat::{SplatMapper, SplatRule, WeightMap, sample_biome_at, sample_splat_weights_at};
 pub use tile::{HeightMapTile, TiledHeightMap, derive_tile_seed};

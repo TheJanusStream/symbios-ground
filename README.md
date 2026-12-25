@@ -14,6 +14,9 @@ weight (splat) mapping.
 - **Splat mapping** — 4-channel RGBA texture weight map keyed on height and
   slope, plus point-query helpers for sampling weights or the dominant biome
   at any world position
+- **Shaping by hand** - hills, ridges, hollows, level places, rivers, ramps,
+  bays and craters laid over any land, each a few numbers that can be moved for
+  ever; only the piece that changed is worked out again
 - **World-space queries** — bilinear height sampling and central-difference
   surface normals at any floating-point world coordinate; a cached per-grid
   normal table for hot scan-the-whole-map paths
@@ -291,6 +294,52 @@ visible seams. Callers needing seamless terrain across boundaries should
 write a generator that samples noise at world-space coordinates rather than
 tile-local coordinates.
 
+## Shaping by hand
+
+A seed cannot be told "a hill *here*". A `Shape` can: it is laid over a finished
+heightmap, whatever made it, and stays a few numbers.
+
+```rust
+use symbios_ground::{FbmNoise, HeightMap, Shape, ShapeKind, ShapedLand, TerrainGenerator};
+
+let mut land = HeightMap::new(257, 257, 2.0);
+FbmNoise::new(7).generate(&mut land);
+
+let mut ridge = Shape::new(
+    ShapeKind::Hill,
+    vec![[120.0, 140.0], [220.0, 180.0], [330.0, 150.0]],
+);
+ridge.height = 40.0; // metres above whatever is there; below nought pulls down
+ridge.sides = 80.0;  // how far its slopes run out
+ridge.seed = 11;     // its crags, which nothing else changes
+let river = Shape::new(ShapeKind::River, vec![[60.0, 300.0], [430.0, 380.0]]);
+
+let mut shaped = ShapedLand::new(land);
+shaped.lay(&[ridge.clone(), river.clone()], 0.0);
+
+// While somebody drags it, without the weather; and once they let go.
+ridge.move_by([4.0, 0.0]);
+shaped.lay_dry(&[ridge.clone(), river.clone()], 0.0);
+let redone = shaped.lay(&[ridge, river], 0.0); // the piece of land to draw again
+let height = shaped.land().get_height_at(220.0, 180.0);
+```
+
+| Kind | One point | Several points |
+|------|-----------|----------------|
+| `Hill` | a hill, or a hollow when `height` is below nought | a ridge, or a valley |
+| `Level` | a flat place at the ground's own height, plus `height` | a terrace |
+| `River` | a pool | a bed that only ever falls, cut through what stands in its way |
+| `Ramp` | nothing | an even way between the ground at its two ends |
+| `Bay` | land sunk under the sea, with a beach | an inlet |
+| `Crater` | a bowl with a rim | a trench with one |
+
+Shapes are laid in the list's order, and each reads its heights off the land
+with the shapes before it. `weathered`, 0 to 1, says how far an outline wanders,
+how steep slopes break into spurs, and how hard a short rain runs over what the
+shapes made. Ground no shape reaches is the generated land's to the last bit,
+an edit gives exactly what laying everything anew gives, and native and wasm
+give the same bits (`tests/shapes.rs`, `tests/determinism.rs`).
+
 ## Running the example
 
 ```sh
@@ -304,7 +353,7 @@ cargo bench
 ```
 
 Criterion benchmarks for `get_height_at`, `get_normal_at`, `DiamondSquare`,
-and `FbmNoise` are in [`benches/bench_main.rs`](benches/bench_main.rs).
+`FbmNoise`, the splat mapper and the shapes are in [`benches/bench_main.rs`](benches/bench_main.rs).
 
 ## License
 

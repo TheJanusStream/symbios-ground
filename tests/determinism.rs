@@ -29,7 +29,10 @@
 //! bake against these same constants and get a yes or no, which was impossible
 //! before they existed.
 
-use symbios_ground::{DiamondSquare, HeightMap, HydraulicErosion, SplatMapper, TerrainGenerator};
+use symbios_ground::{
+    DiamondSquare, HeightMap, HydraulicErosion, Shape, ShapeKind, SplatMapper, TerrainGenerator,
+    shape_land,
+};
 
 /// FNV-1a 64, so the goldens below are readable constants rather than a
 /// dependency. Any stable hash would do — what matters is that it is the same
@@ -110,6 +113,53 @@ const GOLDEN_HEIGHTS: u64 = 10_042_817_713_454_538_825;
 /// fallback, on a terrain whose steepest slope is under 0.1; they are now
 /// grass and dirt, and no texel takes the fallback.
 const GOLDEN_SPLAT: u64 = 8_164_559_026_891_617_516;
+
+/// One of every shape over [`baked`]'s land, which is level enough that what
+/// comes out is the shapes' own arithmetic: their noise, their forms, the rain
+/// and the sliding.
+fn shaped() -> HeightMap {
+    let list = [
+        (ShapeKind::Bay, vec![[112.0, 16.0]], 5.0),
+        (
+            ShapeKind::Hill,
+            vec![[20.0, 30.0], [50.0, 45.0], [80.0, 25.0]],
+            16.0,
+        ),
+        (ShapeKind::Hill, vec![[100.0, 100.0]], -6.0),
+        (ShapeKind::Level, vec![[50.0, 60.0]], 4.0),
+        (
+            ShapeKind::River,
+            vec![[16.0, 90.0], [60.0, 100.0], [112.0, 60.0]],
+            3.0,
+        ),
+        (ShapeKind::Ramp, vec![[50.0, 70.0], [60.0, 110.0]], 0.0),
+        (ShapeKind::Crater, vec![[24.0, 112.0]], 5.0),
+    ]
+    .map(|(kind, points, height)| {
+        let mut shape = Shape::new(kind, points);
+        shape.width *= 0.4;
+        shape.sides *= 0.4;
+        shape.height = height;
+        shape.seed = 0x5EED_0003 ^ kind as u32;
+        shape
+    });
+    shape_land(baked(), &list, 0.25)
+}
+
+/// Golden hash of [`shaped`]'s heights. The shapes call nothing a platform
+/// decides, and this number says so: it was taken natively on x86-64 and, with
+/// the same code built for `wasm32-unknown-unknown` and run in node, came
+/// out the same. When it moves, every land somebody has laid shapes on moves.
+const GOLDEN_SHAPES: u64 = 1_630_901_482_355_628_248;
+
+#[test]
+fn a_shaped_land_hashes_to_its_golden() {
+    assert_eq!(
+        hash_heights(&shaped()),
+        GOLDEN_SHAPES,
+        "lands shaped by hand moved - every saved shape looks different now"
+    );
+}
 
 #[test]
 fn a_seeded_bake_hashes_to_its_golden() {
