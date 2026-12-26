@@ -77,70 +77,79 @@ impl ThermalErosion {
         let w = heightmap.width();
         let h = heightmap.height();
 
-        // Offsets for the 4 cardinal neighbours.
-        const NEIGHBOURS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        // What slides over the edges between neighbours, and nought over the
+        // rim: from a row's cell `x - 1` to `x` and back, ...
+        let mut east = vec![0.0_f32; w + 1];
+        let mut west = vec![0.0_f32; w + 1];
+        // ... from this row to the one below and back, and from the row above
+        // to this one and back.
+        let mut south = vec![0.0_f32; w];
+        let mut north = vec![0.0_f32; w];
+        let mut above_south = vec![0.0_f32; w];
+        let mut above_north = vec![0.0_f32; w];
 
-        // Allocate the delta buffer once and zero it each iteration to avoid
-        // 50+ separate heap allocations inside the loop.
-        let mut delta = vec![0.0_f32; w * h];
-
+        let data = heightmap.data_mut();
         for _ in 0..self.iterations {
-            // Zero the reused buffer.
-            delta.fill(0.0);
-
+            above_south.fill(0.0);
+            above_north.fill(0.0);
             for z in 0..h {
-                for x in 0..w {
-                    let h_here = heightmap.get(x, z);
-                    let mut total_excess = 0.0_f32;
-                    let mut excess = [0.0_f32; 4];
-
-                    for (i, &(dx, dz)) in NEIGHBOURS.iter().enumerate() {
-                        let nx = x as i32 + dx;
-                        let nz = z as i32 + dz;
-                        if nx < 0 || nx >= w as i32 || nz < 0 || nz >= h as i32 {
-                            continue;
-                        }
-                        let h_nb = heightmap.get(nx as usize, nz as usize);
-                        let diff = h_here - h_nb;
-
-                        let current_talus =
-                            if h_here <= self.water_level && h_nb <= self.water_level {
-                                self.underwater_talus_angle
-                            } else {
-                                self.talus_angle
-                            };
-
-                        if diff > current_talus {
-                            excess[i] = diff - current_talus;
-                            total_excess += excess[i];
-                        }
-                    }
-
-                    if total_excess <= 0.0 {
-                        continue;
-                    }
-
-                    // Move a fraction of the total excess to each downhill neighbour.
-                    for (i, &(dx, dz)) in NEIGHBOURS.iter().enumerate() {
-                        if excess[i] <= 0.0 {
-                            continue;
-                        }
-                        let nx = x as i32 + dx;
-                        let nz = z as i32 + dz;
-                        if nx < 0 || nx >= w as i32 || nz < 0 || nz >= h as i32 {
-                            continue;
-                        }
-                        let transfer = fraction * excess[i];
-                        delta[z * w + x] -= transfer;
-                        delta[nz as usize * w + nx as usize] += transfer;
-                    }
+                let (row, below) = data[z * w..].split_at_mut(w);
+                self.slides(
+                    (&row[..w - 1], &row[1..]),
+                    fraction,
+                    (&mut east[1..w], &mut west[1..w]),
+                );
+                if below.is_empty() {
+                    south.fill(0.0);
+                    north.fill(0.0);
+                } else {
+                    self.slides((row, &below[..w]), fraction, (&mut south, &mut north));
                 }
+                // By now nothing reads this row's old heights any more, so it
+                // changes in place. The order of the sum is part of the
+                // result: it is that of a walk over all cells in which each
+                // hands its neighbours their shares.
+                for (x, height) in row.iter_mut().enumerate() {
+                    *height += above_south[x] + east[x]
+                        - east[x + 1]
+                        - west[x]
+                        - south[x]
+                        - above_north[x]
+                        + west[x + 1]
+                        + north[x];
+                }
+                std::mem::swap(&mut above_south, &mut south);
+                std::mem::swap(&mut above_north, &mut north);
             }
+        }
+    }
 
-            // Apply the accumulated delta.
-            for (v, d) in heightmap.data_mut().iter_mut().zip(delta.iter()) {
-                *v += d;
-            }
+    /// What slides from each of the first cells to the second beside it, and
+    /// what slides back.
+    fn slides(
+        &self,
+        (here, there): (&[f32], &[f32]),
+        fraction: f32,
+        (to, back): (&mut [f32], &mut [f32]),
+    ) {
+        let cells = here.iter().zip(there).zip(to.iter_mut().zip(back));
+        for ((&here, &there), (to, back)) in cells {
+            let talus = if here <= self.water_level && there <= self.water_level {
+                self.underwater_talus_angle
+            } else {
+                self.talus_angle
+            };
+            let (down, up) = (here - there, there - here);
+            *to = if down > talus {
+                fraction * (down - talus)
+            } else {
+                0.0
+            };
+            *back = if up > talus {
+                fraction * (up - talus)
+            } else {
+                0.0
+            };
         }
     }
 }

@@ -1,6 +1,7 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use symbios_ground::{
-    DiamondSquare, FbmNoise, HeightMap, Shape, ShapeKind, ShapedLand, SplatMapper, TerrainGenerator,
+    DiamondSquare, FbmNoise, HeightMap, HydraulicErosion, Shape, ShapeKind, ShapedLand,
+    SplatMapper, TerrainGenerator, ThermalErosion,
 };
 
 fn bench_heightmap_query(c: &mut Criterion) {
@@ -32,6 +33,25 @@ fn bench_generators(c: &mut Criterion) {
         });
     }
 
+    group.finish();
+}
+
+/// The rain and the landslides of a land of the size a world has.
+fn bench_erosion(c: &mut Criterion) {
+    let mut land = HeightMap::new(512, 512, 2.0);
+    FbmNoise::new(42).generate(&mut land);
+    for v in land.data_mut() {
+        *v *= 60.0;
+    }
+    let mut group = c.benchmark_group("erosion");
+    group.sample_size(20);
+    group.bench_function("rain", |b| {
+        b.iter(|| HydraulicErosion::new(42).erode(&mut land.clone()))
+    });
+    group.bench_function("slides", |b| {
+        let slides = ThermalErosion::new().with_talus_angle(0.5);
+        b.iter(|| slides.erode(&mut land.clone()))
+    });
     group.finish();
 }
 
@@ -109,6 +129,7 @@ criterion_group!(
     benches,
     bench_heightmap_query,
     bench_generators,
+    bench_erosion,
     bench_splat,
     bench_shapes
 );

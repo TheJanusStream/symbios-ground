@@ -83,6 +83,7 @@ impl HydraulicErosion {
         // Per-cell water depth accumulator. Built up by stalled droplets above
         // water_level; converted to a Vec<Lake> at the end of the run.
         let mut lake_depth = vec![0.0_f32; w * h];
+        let data = heightmap.data_mut();
 
         for _ in 0..self.num_drops {
             // Spawn droplet at a random position.
@@ -95,8 +96,9 @@ impl HydraulicErosion {
             let mut sediment = 0.0_f32;
 
             for _ in 0..self.max_steps {
-                let ix = px.floor() as usize;
-                let iz = pz.floor() as usize;
+                // Neither is ever under nought, so the cast is the floor.
+                let ix = px as usize;
+                let iz = pz as usize;
 
                 // Bail if we're out of bounds.
                 if ix + 1 >= w || iz + 1 >= h {
@@ -107,10 +109,7 @@ impl HydraulicErosion {
                 let fz = pz - iz as f32;
 
                 // Sample the four surrounding heights.
-                let h00 = heightmap.get(ix, iz);
-                let h10 = heightmap.get(ix + 1, iz);
-                let h01 = heightmap.get(ix, iz + 1);
-                let h11 = heightmap.get(ix + 1, iz + 1);
+                let [h00, h10, h01, h11] = corners(data, w, ix, iz);
 
                 // Bilinear height at current position.
                 let height_here = h00 * (1.0 - fx) * (1.0 - fz)
@@ -140,7 +139,7 @@ impl HydraulicErosion {
                         sediment,
                         w,
                         h,
-                        heightmap,
+                        data,
                         &mut lake_depth,
                     );
                     break;
@@ -163,14 +162,11 @@ impl HydraulicErosion {
                 }
 
                 // Height at new position (use grid sample for speed).
-                let new_ix = new_px.floor() as usize;
-                let new_iz = new_pz.floor() as usize;
+                let new_ix = new_px as usize;
+                let new_iz = new_pz as usize;
                 let new_fx = new_px - new_ix as f32;
                 let new_fz = new_pz - new_iz as f32;
-                let nh00 = heightmap.get(new_ix, new_iz);
-                let nh10 = heightmap.get((new_ix + 1).min(w - 1), new_iz);
-                let nh01 = heightmap.get(new_ix, (new_iz + 1).min(h - 1));
-                let nh11 = heightmap.get((new_ix + 1).min(w - 1), (new_iz + 1).min(h - 1));
+                let [nh00, nh10, nh01, nh11] = corners(data, w, new_ix, new_iz);
                 let height_new = nh00 * (1.0 - new_fx) * (1.0 - new_fz)
                     + nh10 * new_fx * (1.0 - new_fz)
                     + nh01 * (1.0 - new_fx) * new_fz
@@ -204,11 +200,13 @@ impl HydraulicErosion {
                     sediment -= deposit;
 
                     // Spread deposit over the four surrounding cells.
-                    let data = heightmap.data_mut();
-                    data[iz * w + ix] += deposit * w00;
-                    data[iz * w + ix + 1] += deposit * w10;
-                    data[(iz + 1) * w + ix] += deposit * w01;
-                    data[(iz + 1) * w + ix + 1] += deposit * w11;
+                    spread(
+                        data,
+                        w,
+                        ix,
+                        iz,
+                        [w00, w10, w01, w11].map(|part| deposit * part),
+                    );
                 } else {
                     // Erode from the four surrounding cells.
                     let erode = ((capacity - sediment) * self.erosion_rate)
@@ -216,11 +214,14 @@ impl HydraulicErosion {
                         .max(0.0);
                     sediment += erode;
 
-                    let data = heightmap.data_mut();
-                    data[iz * w + ix] -= erode * w00;
-                    data[iz * w + ix + 1] -= erode * w10;
-                    data[(iz + 1) * w + ix] -= erode * w01;
-                    data[(iz + 1) * w + ix + 1] -= erode * w11;
+                    // Taking away is adding the negative, to the bit.
+                    spread(
+                        data,
+                        w,
+                        ix,
+                        iz,
+                        [w00, w10, w01, w11].map(|part| -(erode * part)),
+                    );
                 }
 
                 // Update speed and water. Clamp water to >= 0 so that a
@@ -240,7 +241,7 @@ impl HydraulicErosion {
                         sediment,
                         w,
                         h,
-                        heightmap,
+                        data,
                         &mut lake_depth,
                     );
                     break;
@@ -281,7 +282,7 @@ impl HydraulicErosion {
         sediment: f32,
         w: usize,
         h: usize,
-        heightmap: &mut HeightMap,
+        data: &mut [f32],
         lake_depth: &mut [f32],
     ) {
         if water <= 0.0 && sediment <= 0.0 {
@@ -296,17 +297,11 @@ impl HydraulicErosion {
             let w10 = fx * (1.0 - fz);
             let w01 = (1.0 - fx) * fz;
             let w11 = fx * fz;
-            lake_depth[iz * w + ix] += water * w00;
-            lake_depth[iz * w + ix + 1] += water * w10;
-            lake_depth[(iz + 1) * w + ix] += water * w01;
-            lake_depth[(iz + 1) * w + ix + 1] += water * w11;
+            let parts = [w00, w10, w01, w11];
+            spread(lake_depth, w, ix, iz, parts.map(|part| water * part));
             // Remaining sediment also drops here.
             if sediment > 0.0 {
-                let data = heightmap.data_mut();
-                data[iz * w + ix] += sediment * w00;
-                data[iz * w + ix + 1] += sediment * w10;
-                data[(iz + 1) * w + ix] += sediment * w01;
-                data[(iz + 1) * w + ix + 1] += sediment * w11;
+                spread(data, w, ix, iz, parts.map(|part| sediment * part));
             }
         } else if sediment > 0.0 {
             // Delta fan: splay sediment over a (2r+1)x(2r+1) kernel with a
@@ -340,7 +335,6 @@ impl HydraulicErosion {
             }
 
             // Second pass: deposit.
-            let data = heightmap.data_mut();
             for dz in -r..=r {
                 for dx in -r..=r {
                     let nx = cx + dx;
@@ -355,4 +349,24 @@ impl HydraulicErosion {
             }
         }
     }
+}
+
+/// The heights at `(ix, iz)`, the next cell of its row, and the two below.
+#[inline]
+fn corners(data: &[f32], w: usize, ix: usize, iz: usize) -> [f32; 4] {
+    let at = iz * w + ix;
+    let (here, below) = (&data[at..at + 2], &data[at + w..at + w + 2]);
+    [here[0], here[1], below[0], below[1]]
+}
+
+/// Adds `parts` to the same four cells.
+#[inline]
+fn spread(data: &mut [f32], w: usize, ix: usize, iz: usize, parts: [f32; 4]) {
+    let at = iz * w + ix;
+    let here = &mut data[at..at + 2];
+    here[0] += parts[0];
+    here[1] += parts[1];
+    let below = &mut data[at + w..at + w + 2];
+    below[0] += parts[2];
+    below[1] += parts[3];
 }
